@@ -1,68 +1,61 @@
-//
-//  Hash.cpp
-//  HashExample
-//
-//  Created by Dmitrii Ziablikov on 05/12/2018.
-//  Copyright © 2018 dimzfresh. All rights reserved.
-//
-
 #include "Hash.hpp"
-#include <iostream>
-#include <string>
-#include <CommonCrypto/CommonDigest.h>
-#include "base64.hpp"
-#include <vector>
+#include <stdexcept>
 
-int main() {
-    std::string key = "cD6HwEaVSB+ooyJbVTHDAYa/VI6WAZfBThPi1q0u4eU=";
-    std::string data = "3816602700";
-    
-    std::vector<BYTE> decodedData = base64_decode(key);
-    
-    
-    
-    //char d = '4';
-    
-    //std::byte = BYTE_ORDER;
-    
-    //byte[] hash = Base64.getDecoder().decode(key);
-    
+#if defined(__APPLE__) && !defined(HASHKEY_OPENSSL)
+#include <CommonCrypto/CommonDigest.h>
+#else
+#include <memory>
+#include <openssl/evp.h>
+#endif
+
+namespace hashkey {
+namespace {
+void require_success(int result) {
+    if (result != 1) {
+        throw std::runtime_error("SHA-256 provider failed");
+    }
+}
 }
 
-//static std::string base64_encode(const std::string &in) {
-//
-//    std::string out;
-//
-//    int val=0, valb=-6;
-//    for (uchar c : in) {
-//        val = (val<<8) + c;
-//        valb += 8;
-//        while (valb>=0) {
-//            out.push_back("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"[(val>>valb)&0x3F]);
-//            valb-=6;
-//        }
-//    }
-//    if (valb>-6) out.push_back("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"[((val<<8)>>(valb+8))&0x3F]);
-//    while (out.size()%4) out.push_back('=');
-//    return out;
-//}
-//
-//static std::string base64_decode(const std::string &in) {
-//
-//    std::string out;
-//
-//    std::vector<int> T(256,-1);
-//    for (int i=0; i<64; i++) T["ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"[i]] = i;
-//
-//    int val=0, valb=-8;
-//    for (uchar c : in) {
-//        if (T[c] == -1) break;
-//        val = (val<<6) + T[c];
-//        valb += 6;
-//        if (valb>=0) {
-//            out.push_back(char((val>>valb)&0xFF));
-//            valb-=8;
-//        }
-//    }
-//    return out;
-//}
+Digest sha256(std::istream& input) {
+    Digest digest{};
+    std::array<char, 64 * 1024> buffer;
+#if defined(__APPLE__) && !defined(HASHKEY_OPENSSL)
+    CC_SHA256_CTX context;
+    require_success(CC_SHA256_Init(&context));
+#else
+    std::unique_ptr<EVP_MD_CTX, decltype(&EVP_MD_CTX_free)> context(EVP_MD_CTX_new(), EVP_MD_CTX_free);
+    if (!context) {
+        throw std::runtime_error("Cannot allocate SHA-256 context");
+    }
+    require_success(EVP_DigestInit_ex(context.get(), EVP_sha256(), nullptr));
+#endif
+    while (input.read(buffer.data(), buffer.size()) || input.gcount() > 0) {
+#if defined(__APPLE__) && !defined(HASHKEY_OPENSSL)
+        require_success(CC_SHA256_Update(&context, buffer.data(), static_cast<CC_LONG>(input.gcount())));
+#else
+        require_success(EVP_DigestUpdate(context.get(), buffer.data(), static_cast<std::size_t>(input.gcount())));
+#endif
+    }
+    if (input.bad() || !input.eof()) {
+        throw std::runtime_error("Input read failed");
+    }
+#if defined(__APPLE__) && !defined(HASHKEY_OPENSSL)
+    require_success(CC_SHA256_Final(digest.data(), &context));
+#else
+    require_success(EVP_DigestFinal_ex(context.get(), digest.data(), nullptr));
+#endif
+    return digest;
+}
+
+std::string hex(const Digest& digest) {
+    constexpr char alphabet[] = "0123456789abcdef";
+    std::string output;
+    output.reserve(2 * digest.size());
+    for (auto byte : digest) {
+        output += alphabet[byte >> 4];
+        output += alphabet[byte & 15];
+    }
+    return output;
+}
+}

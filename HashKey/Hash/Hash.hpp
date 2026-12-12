@@ -1,14 +1,12 @@
-//
-//  Hash.hpp
-//  HashExample
-//
-//  Created by Dmitrii Ziablikov on 05/12/2018.
-//  Copyright © 2018 dimzfresh. All rights reserved.
-//
+#pragma once
 
-#ifndef Hash_hpp
-#define Hash_hpp
+#include <array>
+#include <istream>
+#include <string>
 
-#include <stdio.h>
+namespace hashkey {
+using Digest = std::array<unsigned char, 32>;
 
-#endif /* Hash_hpp */
+Digest sha256(std::istream& input);
+std::string hex(const Digest& digest);
+}
